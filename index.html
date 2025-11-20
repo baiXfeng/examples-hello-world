@@ -1,80 +1,904 @@
 <!DOCTYPE html>
-<html lang="en">
-
+<html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Hello, Deno</title>
-  <link rel="preload" href="https://demo-styles.deno.deno.net/fonts/Moranga-Regular.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="https://demo-styles.deno.deno.net/fonts/Moranga-Medium.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="https://demo-styles.deno.deno.net/fonts/Recursive_Variable.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="https://demo-styles.deno.deno.net/styles.css">
-  <style>
-    img {
-      display: inline-block;
-      vertical-align: middle;
-    }
-  </style>
-</head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>三消魔城 - Match-3 Demon Castle</title>
+    <style>
+        :root {
+            --bg-color: #1a1a1a;
+            --text-color: #e0e0e0;
+            --accent-color: #ffcc00;
+            --danger-color: #ff4444;
+            --tile-size: 40px;
+        }
 
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Courier New', Courier, monospace;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            background: #252525;
+            border: 4px solid #444;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            display: flex;
+        }
+
+        /* 左侧状态栏 */
+        #sidebar {
+            width: 200px;
+            background: #333;
+            padding: 15px;
+            border-right: 2px solid #444;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .stat-box {
+            background: #222;
+            padding: 8px;
+            border: 1px solid #555;
+            border-radius: 4px;
+        }
+
+        .stat-label { color: #888; font-size: 12px; }
+        .stat-value { font-size: 16px; font-weight: bold; }
+        .hp-bar-bg { width: 100%; height: 10px; background: #444; margin-top: 5px; }
+        .hp-bar-fill { height: 100%; background: var(--danger-color); width: 100%; transition: width 0.3s; }
+
+        #log-panel {
+            flex-grow: 1;
+            background: #111;
+            border: 1px solid #444;
+            padding: 5px;
+            overflow-y: auto;
+            font-size: 12px;
+            margin-top: 10px;
+        }
+        .log-msg { margin-bottom: 4px; border-bottom: 1px solid #222; }
+
+        /* 主游戏区域 */
+        #main-stage {
+            flex-grow: 1;
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background-color: #000;
+        }
+
+        /* 地牢视图 */
+        #dungeon-grid {
+            display: grid;
+            grid-template-columns: repeat(10, var(--tile-size));
+            grid-template-rows: repeat(10, var(--tile-size));
+            gap: 2px;
+        }
+
+        .cell {
+            width: var(--tile-size);
+            height: var(--tile-size);
+            background: #2a2a2a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 24px;
+            cursor: default;
+        }
+        .cell.player { background: #3a3a5e; box-shadow: inset 0 0 10px #5e5eff; }
+        .cell.wall { background: #444; color: #666; }
+        .cell.floor { background: #222; }
+
+        /* 战斗视图 */
+        #combat-view {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            height: 100%;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        #enemy-area {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        #enemy-sprite { font-size: 60px; }
+        
+        #match3-board {
+            display: grid;
+            grid-template-columns: repeat(6, 50px);
+            grid-template-rows: repeat(6, 50px);
+            gap: 4px;
+            background: #333;
+            padding: 4px;
+            border-radius: 8px;
+        }
+
+        .gem {
+            width: 50px;
+            height: 50px;
+            background: #444;
+            border-radius: 6px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 30px;
+            cursor: pointer;
+            transition: transform 0.2s, background 0.2s;
+        }
+        .gem:hover { background: #555; }
+        .gem.selected { background: #666; transform: scale(1.1); border: 2px solid white; }
+        .gem.matched { animation: pop 0.3s forwards; }
+
+        @keyframes pop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.2); }
+            100% { transform: scale(0); opacity: 0; }
+        }
+
+        /* 弹窗/结算界面 */
+        #modal-overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        .modal-content {
+            background: #333;
+            padding: 30px;
+            border: 2px solid var(--accent-color);
+            text-align: center;
+            border-radius: 10px;
+            max-width: 400px;
+        }
+        button {
+            background: var(--accent-color);
+            color: #000;
+            border: none;
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-top: 20px;
+            font-weight: bold;
+        }
+        button:hover { background: #ffdd44; }
+
+        .hidden { display: none !important; }
+        
+        /* 帮助提示 */
+        .controls-hint {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            font-size: 12px;
+            color: #666;
+        }
+    </style>
+</head>
 <body>
-    <main>
-      <section>
-        <a href="https://deno.com/deploy">
-        </a>
-      <h1>
-        <p>
-          Hello, Deno!
-        </p>
-      </h1>
-      <p>
-        This little example is being served by <a href="https://deno.com/">Deno</a>.
-        You can run it locally or in porduction on <a href="https://deno.com/deploy">Deno Deploy</a> or other hosting platforms.
-      </p>
-      <ul>
-        <li>Run it locally with<code>deno task dev</code></li>
-        <li>Deploy it to <a href="https://deno.com/deploy">Deno Deploy</a> via the CLI by running<code>deno deploy</code></li>
-        <li>Run it locally and share it publically by running <code>deno deploy --connected</code></li>
-      </ul>
-    </section>
-      <hr>
-    <section>
-      <h2>What's next?</h2>
-      <p>
-        You can clone this example and deploy it to Deno Deploy in just a few clicks
-        <a href="https://app.deno.com/new?clone=https://github.com/denoland/examples&path=hello-world"><img src="https://deno.com/button" alt="Deploy on Deno"/></a>
-      </p>
-      <ul>
-        <li>
-          <a href="https://docs.deno.com/examples">More examples in the Deno Docs</a>
-        </li>
-        <li>
-          <a href="https://deno.com/deploy">Deno Deploy Early Access</a>
-        </li>
-      </ul>
-    </section>
-    </main>
-    <hr>
-    <footer>
-      <section>
-      <ul class="flex-btwn">
-        <li>
-          <a href="https://deno.com">BlueSky</a>
-        </li>
-        <li>
-          <a href="https://deno.com">Twitter</a>
-        </li>
-        <li>
-          <a href="https://deno.com">YouTube</a>
-        </li>
-        <li>
-          <a href="https://deno.com">Newsletter</a>
-        </li>
-        <li>
-          <a href="https://deno.com">Deno</a>
-        </li>
-      </ul>
-      </section>
-    </footer>
+
+<div id="game-container">
+    <!-- 左侧侧边栏 -->
+    <div id="sidebar">
+        <h3 style="margin:0; color:var(--accent-color)">三消魔城</h3>
+        <div class="stat-box">
+            <div class="stat-label">生命值</div>
+            <div class="hp-bar-bg"><div id="hp-bar" class="hp-bar-fill"></div></div>
+            <div class="stat-value"><span id="hp-val">0</span> / <span id="max-hp-val">0</span></div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">属性</div>
+            <div>⚔️ 攻击: <span id="atk-val">0</span></div>
+            <div>🛡️ 防御: <span id="def-val">0</span></div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">背包</div>
+            <div>💰 金币: <span id="gold-val">0</span></div>
+            <div>🗝️ 钥匙: <span id="key-val">0</span></div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">装备</div>
+            <div id="weapon-name" style="font-size:12px; color: #aaa;">无</div>
+            <div id="armor-name" style="font-size:12px; color: #aaa;">无</div>
+        </div>
+        <div id="log-panel"></div>
+    </div>
+
+    <!-- 游戏主舞台 -->
+    <div id="main-stage">
+        <!-- 地牢层 -->
+        <div id="dungeon-grid"></div>
+
+        <!-- 战斗层 -->
+        <div id="combat-view">
+            <div id="enemy-area">
+                <div id="enemy-name" style="font-size: 20px; color: var(--danger-color); font-weight:bold;">恶魔</div>
+                <div id="enemy-sprite">👹</div>
+                <div class="hp-bar-bg" style="width: 200px; margin: 10px auto;">
+                    <div id="enemy-hp-bar" class="hp-bar-fill"></div>
+                </div>
+                <div>HP: <span id="enemy-hp-val">0</span></div>
+            </div>
+            <div id="match3-board"></div>
+            <div style="margin-top:10px; font-size:12px; color:#888;">交换图标进行行动：⚔️攻击 ❤️回血 🛡️格挡 💰金币</div>
+        </div>
+
+        <!-- 结算/提示弹窗 -->
+        <div id="modal-overlay">
+            <div class="modal-content">
+                <h2 id="modal-title">标题</h2>
+                <div id="modal-body">内容</div>
+                <button id="modal-btn">确定</button>
+            </div>
+        </div>
+    </div>
+    <div class="controls-hint">方向键移动 | 点击宝石交换</div>
+</div>
+
+<script>
+/* --- 游戏数据与状态管理 --- */
+const GAME_STATE = {
+    MENU: 0,
+    EXPLORE: 1,
+    COMBAT: 2,
+    LOOT: 3,
+    GAMEOVER: 4
+};
+
+const ENTITIES = {
+    FLOOR: 0,
+    WALL: 1,
+    PLAYER: 2,
+    ENEMY: 3,
+    CHEST: 4,
+    KEY: 5,
+    DOOR: 6,
+    EXIT: 7
+};
+
+const ICONS = {
+    [ENTITIES.FLOOR]: '.',
+    [ENTITIES.WALL]: '🧱',
+    [ENTITIES.PLAYER]: '🧙‍♂️',
+    [ENTITIES.ENEMY]: '👹', // 动态变化
+    [ENTITIES.CHEST]: '📦',
+    [ENTITIES.KEY]: '🗝️',
+    [ENTITIES.DOOR]: '🚪',
+    [ENTITIES.EXIT]: '🌀'
+};
+
+const GEMS = {
+    SWORD: '⚔️',
+    HEART: '❤️',
+    SHIELD: '🛡️',
+    COIN: '💰',
+    MANA: '🔮' // 预留
+};
+const GEM_TYPES = ['SWORD', 'HEART', 'SHIELD', 'COIN'];
+
+let state = {
+    current: GAME_STATE.EXPLORE,
+    player: {
+        x: 1, y: 1,
+        hp: 100, maxHp: 100,
+        atk: 5, def: 0,
+        gold: 0, keys: 0,
+        weapon: null, armor: null
+    },
+    dungeon: {
+        width: 10, height: 10,
+        map: [], // 2D array
+        level: 1
+    },
+    combat: {
+        enemy: null,
+        board: [],
+        selected: null,
+        isAnimating: false,
+        tempDef: 0 // 战斗中的临时护盾
+    }
+};
+
+// 敌人模板
+const ENEMIES = [
+    { name: "史莱姆", sprite: "💧", hp: 30, atk: 5, exp: 10 },
+    { name: "骷髅兵", sprite: "💀", hp: 50, atk: 8, exp: 20 },
+    { name: "蝙蝠", sprite: "🦇", hp: 25, atk: 10, exp: 15 },
+    { name: "兽人", sprite: "👹", hp: 80, atk: 12, exp: 40 },
+    { name: "黑骑士", sprite: "🤺", hp: 120, atk: 18, exp: 80 }
+];
+
+// 装备前缀
+const ADJECTIVES = ["破旧的", "普通的", "精良的", "史诗的", "传说的"];
+const WEAPON_NAMES = ["短剑", "长剑", "战斧", "魔杖"];
+const ARMOR_NAMES = ["皮甲", "锁子甲", "板甲", "法袍"];
+
+/* --- 初始化与工具函数 --- */
+function init() {
+    generateDungeon();
+    renderUI();
+    renderDungeon();
+    log("欢迎来到三消魔城！使用方向键探索地牢。");
+    
+    document.addEventListener('keydown', handleInput);
+    document.getElementById('modal-btn').addEventListener('click', closeModal);
+}
+
+function log(msg) {
+    const panel = document.getElementById('log-panel');
+    const div = document.createElement('div');
+    div.className = 'log-msg';
+    div.innerText = `> ${msg}`;
+    panel.appendChild(div);
+    panel.scrollTop = panel.scrollHeight;
+}
+
+function rand(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+/* --- 地牢生成与逻辑 --- */
+function generateDungeon() {
+    const w = state.dungeon.width;
+    const h = state.dungeon.height;
+    let map = [];
+
+    // 初始化全墙壁
+    for(let y=0; y<h; y++) {
+        let row = [];
+        for(let x=0; x<w; x++) row.push(ENTITIES.WALL);
+        map.push(row);
+    }
+
+    // 简单的随机游走算法生成地板
+    let x = 1, y = 1;
+    let floors = 0;
+    const maxFloors = w * h * 0.6;
+    
+    map[y][x] = ENTITIES.FLOOR;
+    state.player.x = x;
+    state.player.y = y;
+
+    while(floors < maxFloors) {
+        const dir = rand(0, 3);
+        if(dir === 0 && y > 1) y--;
+        else if(dir === 1 && y < h-2) y++;
+        else if(dir === 2 && x > 1) x--;
+        else if(dir === 3 && x < w-2) x++;
+
+        if(map[y][x] === ENTITIES.WALL) {
+            map[y][x] = ENTITIES.FLOOR;
+            floors++;
+            
+            // 随机生成物件 (5% 敌人, 3% 宝箱, 1% 钥匙, 1% 门)
+            const r = Math.random();
+            if(r < 0.05) map[y][x] = ENTITIES.ENEMY;
+            else if(r < 0.08) map[y][x] = ENTITIES.CHEST;
+            else if(r < 0.09) map[y][x] = ENTITIES.KEY;
+            else if(r < 0.10) map[y][x] = ENTITIES.DOOR;
+        }
+    }
+    // 放置出口
+    map[y][x] = ENTITIES.EXIT;
+    
+    state.dungeon.map = map;
+    state.dungeon.level++;
+    log(`进入第 ${state.dungeon.level} 层地牢...`);
+}
+
+function handleInput(e) {
+    if (state.current !== GAME_STATE.EXPLORE) return;
+
+    let dx = 0, dy = 0;
+    if (e.key === 'ArrowUp' || e.key === 'w') dy = -1;
+    else if (e.key === 'ArrowDown' || e.key === 's') dy = 1;
+    else if (e.key === 'ArrowLeft' || e.key === 'a') dx = -1;
+    else if (e.key === 'ArrowRight' || e.key === 'd') dx = 1;
+
+    if (dx !== 0 || dy !== 0) movePlayer(dx, dy);
+}
+
+function movePlayer(dx, dy) {
+    const nx = state.player.x + dx;
+    const ny = state.player.y + dy;
+    const map = state.dungeon.map;
+    const cell = map[ny][nx];
+
+    if (cell === ENTITIES.WALL) {
+        // 撞墙
+        return;
+    } else if (cell === ENTITIES.ENEMY) {
+        startCombat(ny, nx);
+    } else if (cell === ENTITIES.CHEST) {
+        map[ny][nx] = ENTITIES.FLOOR;
+        openChest();
+        moveAndRender(nx, ny);
+    } else if (cell === ENTITIES.KEY) {
+        state.player.keys++;
+        map[ny][nx] = ENTITIES.FLOOR;
+        log("获得了一把钥匙！");
+        renderUI();
+        moveAndRender(nx, ny);
+    } else if (cell === ENTITIES.DOOR) {
+        if (state.player.keys > 0) {
+            state.player.keys--;
+            map[ny][nx] = ENTITIES.FLOOR;
+            log("使用钥匙打开了门。");
+            renderUI();
+            moveAndRender(nx, ny);
+        } else {
+            log("这扇门锁着，需要钥匙。");
+        }
+    } else if (cell === ENTITIES.EXIT) {
+        generateDungeon();
+        renderDungeon();
+    } else {
+        moveAndRender(nx, ny);
+    }
+}
+
+function moveAndRender(x, y) {
+    state.player.x = x;
+    state.player.y = y;
+    renderDungeon();
+}
+
+function openChest() {
+    const gold = rand(10, 50);
+    state.player.gold += gold;
+    log(`打开宝箱，获得 ${gold} 金币！`);
+    // 30% 概率获得恢复
+    if(Math.random() < 0.3) {
+        const heal = 20;
+        state.player.hp = Math.min(state.player.hp + heal, state.player.maxHp);
+        log(`喝下宝箱里的药水，恢复 ${heal} HP。`);
+    }
+    renderUI();
+}
+
+/* --- 三消战斗系统 --- */
+
+function startCombat(ey, ex) {
+    state.current = GAME_STATE.COMBAT;
+    state.dungeon.map[ey][ex] = ENTITIES.FLOOR; // 移除地图上的敌人
+
+    // 根据层数生成敌人
+    const lvl = state.dungeon.level;
+    const enemyType = ENEMIES[Math.min(Math.floor((lvl-1)/2), ENEMIES.length-1)];
+    
+    // 敌人强度随层数浮动
+    const multiplier = 1 + (lvl * 0.2);
+    
+    state.combat.enemy = {
+        ...enemyType,
+        maxHp: Math.floor(enemyType.hp * multiplier),
+        hp: Math.floor(enemyType.hp * multiplier),
+        atk: Math.floor(enemyType.atk * multiplier)
+    };
+    state.combat.tempDef = 0;
+
+    // UI 切换
+    document.getElementById('dungeon-grid').classList.add('hidden');
+    document.getElementById('combat-view').style.display = 'flex';
+    
+    log(`遭遇 ${state.combat.enemy.name}！战斗开始！`);
+    renderCombatUI();
+    initMatch3Board();
+}
+
+function initMatch3Board() {
+    state.combat.board = [];
+    for(let y=0; y<6; y++) {
+        let row = [];
+        for(let x=0; x<6; x++) {
+            row.push(GEM_TYPES[rand(0, GEM_TYPES.length-1)]);
+        }
+        state.combat.board.push(row);
+    }
+    // 简单的初始消除防止开局就有消除，实际游戏中通常允许，这里简化处理
+    renderBoard();
+}
+
+function renderBoard() {
+    const boardEl = document.getElementById('match3-board');
+    boardEl.innerHTML = '';
+    for(let y=0; y<6; y++) {
+        for(let x=0; x<6; x++) {
+            const gem = document.createElement('div');
+            gem.className = 'gem';
+            gem.innerText = GEMS[state.combat.board[y][x]];
+            gem.dataset.x = x;
+            gem.dataset.y = y;
+            
+            if(state.combat.selected && state.combat.selected.x === x && state.combat.selected.y === y) {
+                gem.classList.add('selected');
+            }
+            
+            gem.onclick = () => handleGemClick(x, y);
+            boardEl.appendChild(gem);
+        }
+    }
+}
+
+function handleGemClick(x, y) {
+    if (state.combat.isAnimating) return;
+
+    const selected = state.combat.selected;
+    if (!selected) {
+        state.combat.selected = {x, y};
+        renderBoard();
+    } else {
+        // 如果点击同一个，取消选择
+        if (selected.x === x && selected.y === y) {
+            state.combat.selected = null;
+            renderBoard();
+            return;
+        }
+
+        // 检查是否相邻
+        if (Math.abs(selected.x - x) + Math.abs(selected.y - y) === 1) {
+            swapGems(selected.x, selected.y, x, y);
+            state.combat.selected = null;
+        } else {
+            state.combat.selected = {x, y}; // 选择新的
+            renderBoard();
+        }
+    }
+}
+
+function swapGems(x1, y1, x2, y2) {
+    const board = state.combat.board;
+    // 交换数据
+    [board[y1][x1], board[y2][x2]] = [board[y2][x2], board[y1][x1]];
+    renderBoard();
+
+    state.combat.isAnimating = true;
+    
+    // 检查消除
+    setTimeout(() => {
+        const matches = findMatches();
+        if (matches.length > 0) {
+            processMatches(matches);
+        } else {
+            // 没消除，换回来
+            [board[y1][x1], board[y2][x2]] = [board[y2][x2], board[y1][x1]];
+            renderBoard();
+            state.combat.isAnimating = false;
+        }
+    }, 200);
+}
+
+function findMatches() {
+    const board = state.combat.board;
+    const matches = new Set(); // 存储 "x,y" 字符串避免重复
+
+    // 横向
+    for(let y=0; y<6; y++) {
+        for(let x=0; x<4; x++) {
+            if(board[y][x] === board[y][x+1] && board[y][x] === board[y][x+2]) {
+                matches.add(`${x},${y}`);
+                matches.add(`${x+1},${y}`);
+                matches.add(`${x+2},${y}`);
+            }
+        }
+    }
+    // 纵向
+    for(let x=0; x<6; x++) {
+        for(let y=0; y<4; y++) {
+            if(board[y][x] === board[y+1][x] && board[y][x] === board[y+2][x]) {
+                matches.add(`${x},${y}`);
+                matches.add(`${x},${y+1}`);
+                matches.add(`${x},${y+2}`);
+            }
+        }
+    }
+    
+    return Array.from(matches).map(s => {
+        const [x, y] = s.split(',').map(Number);
+        return {x, y, type: board[y][x]};
+    });
+}
+
+function processMatches(matches) {
+    let sword = 0, shield = 0, heart = 0, coin = 0;
+
+    // 统计效果
+    matches.forEach(m => {
+        if (m.type === 'SWORD') sword++;
+        if (m.type === 'SHIELD') shield++;
+        if (m.type === 'HEART') heart++;
+        if (m.type === 'COIN') coin++;
+        
+        // 视觉移除
+        const el = document.querySelector(`.gem[data-x="${m.x}"][data-y="${m.y}"]`);
+        if(el) el.classList.add('matched');
+    });
+
+    // 计算数值
+    const dmg = sword * state.player.atk;
+    const block = shield * 2;
+    const heal = heart * 5;
+    const money = coin * 2;
+
+    state.combat.tempDef += block;
+    if(dmg > 0) {
+        state.combat.enemy.hp -= dmg;
+        log(`消除剑！对敌人造成 ${dmg} 伤害。`);
+    }
+    if(heal > 0) {
+        state.player.hp = Math.min(state.player.hp + heal, state.player.maxHp);
+        log(`消除心！恢复 ${heal} 生命。`);
+    }
+    if(money > 0) {
+        state.player.gold += money;
+    }
+
+    renderCombatUI();
+
+    // 延迟后移除数据并下落
+    setTimeout(() => {
+        removeAndDrop(matches);
+    }, 300);
+}
+
+function removeAndDrop(matches) {
+    const board = state.combat.board;
+    
+    // 1. 将消除位置标记为 null
+    matches.forEach(m => {
+        board[m.y][m.x] = null;
+    });
+
+    // 2. 下落逻辑 (列处理)
+    for(let x=0; x<6; x++) {
+        let emptyCount = 0;
+        for(let y=5; y>=0; y--) {
+            if(board[y][x] === null) {
+                emptyCount++;
+            } else if (emptyCount > 0) {
+                board[y + emptyCount][x] = board[y][x];
+                board[y][x] = null;
+            }
+        }
+        // 3. 顶部填充
+        for(let i=0; i<emptyCount; i++) {
+            board[i][x] = GEM_TYPES[rand(0, GEM_TYPES.length-1)];
+        }
+    }
+
+    renderBoard();
+
+    // 4. 检查连消
+    setTimeout(() => {
+        const newMatches = findMatches();
+        if (newMatches.length > 0) {
+            processMatches(newMatches); // 连消递归
+        } else {
+            // 玩家回合完全结束，检查战斗结果，若未结束则敌人行动
+            checkCombatStatus();
+        }
+    }, 300);
+}
+
+function checkCombatStatus() {
+    if (state.combat.enemy.hp <= 0) {
+        endCombat(true);
+    } else {
+        enemyTurn();
+    }
+}
+
+function enemyTurn() {
+    // 敌人攻击
+    setTimeout(() => {
+        const enemy = state.combat.enemy;
+        let dmg = enemy.atk;
+        
+        // 防御减伤 (只抵消一次)
+        if (state.combat.tempDef > 0) {
+            const blocked = Math.min(dmg, state.combat.tempDef);
+            dmg -= blocked;
+            state.combat.tempDef = 0; // 防御是回合制的，这里简化为每次攻击后清零
+            log(`护盾格挡了 ${blocked} 点伤害！`);
+        }
+        
+        // 自身防御属性 (永久减伤)
+        dmg = Math.max(0, dmg - state.player.def);
+
+        if (dmg > 0) {
+            state.player.hp -= dmg;
+            log(`${enemy.name} 攻击了你！受到 ${dmg} 伤害。`);
+        } else {
+            log(`${enemy.name} 的攻击被完全防御了！`);
+        }
+
+        renderCombatUI();
+
+        if (state.player.hp <= 0) {
+            endCombat(false);
+        } else {
+            state.combat.isAnimating = false; // 玩家可以再次操作
+        }
+    }, 600);
+}
+
+function endCombat(win) {
+    if (win) {
+        log(`击败了 ${state.combat.enemy.name}！`);
+        generateLoot();
+    } else {
+        showModal("游戏结束", "你倒在了地牢之中...", true);
+    }
+}
+
+function generateLoot() {
+    state.current = GAME_STATE.LOOT;
+    const enemyLvl = state.dungeon.level;
+    
+    // 掉落逻辑
+    const goldReward = rand(20, 50) * enemyLvl;
+    state.player.gold += goldReward;
+
+    let lootMsg = `获得金币 ${goldReward}`;
+    let item = null;
+
+    // 50% 概率掉装备
+    if (Math.random() < 0.5) {
+        const type = Math.random() < 0.5 ? 'weapon' : 'armor';
+        const qualityVal = rand(0, Math.min(4, Math.floor(enemyLvl/2))); // 简单的品质计算
+        const adj = ADJECTIVES[qualityVal];
+        
+        if (type === 'weapon') {
+            const name = WEAPON_NAMES[rand(0, WEAPON_NAMES.length-1)];
+            const atk = (qualityVal + 1) * 5 + rand(1, 5);
+            item = { type: 'weapon', name: adj + name, val: atk };
+        } else {
+            const name = ARMOR_NAMES[rand(0, ARMOR_NAMES.length-1)];
+            const def = (qualityVal + 1) * 2 + rand(1, 3);
+            item = { type: 'armor', name: adj + name, val: def };
+        }
+    }
+
+    let html = `你战胜了敌人！<br><br>获得金币: <span style="color:yellow">${goldReward}</span>`;
+    
+    if (item) {
+        html += `<br><br>发现装备: <strong style="color:#aaa">${item.name}</strong><br>`;
+        if (item.type === 'weapon') {
+            html += `攻击力: ${item.val} (当前: ${state.player.weapon ? state.player.weapon.val : 0})`;
+        } else {
+            html += `防御力: ${item.val} (当前: ${state.player.armor ? state.player.armor.val : 0})`;
+        }
+        // 暂存以便点击按钮时装备
+        state.pendingItem = item;
+    } else {
+        state.pendingItem = null;
+    }
+
+    showModal("战斗胜利", html, false, "继续 / 装备");
+}
+
+/* --- UI 渲染 --- */
+function renderDungeon() {
+    const grid = document.getElementById('dungeon-grid');
+    grid.innerHTML = '';
+    const map = state.dungeon.map;
+    
+    for(let y=0; y<map.length; y++) {
+        for(let x=0; x<map[y].length; x++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            
+            // 基础样式
+            if (map[y][x] === ENTITIES.WALL) cell.classList.add('wall');
+            else cell.classList.add('floor');
+
+            // 渲染内容
+            if (x === state.player.x && y === state.player.y) {
+                cell.classList.add('player');
+                cell.innerText = ICONS[ENTITIES.PLAYER];
+            } else {
+                cell.innerText = ICONS[map[y][x]];
+            }
+            
+            grid.appendChild(cell);
+        }
+    }
+}
+
+function renderUI() {
+    document.getElementById('hp-val').innerText = state.player.hp;
+    document.getElementById('max-hp-val').innerText = state.player.maxHp;
+    
+    const hpPercent = (state.player.hp / state.player.maxHp) * 100;
+    document.getElementById('hp-bar').style.width = `${Math.max(0, hpPercent)}%`;
+
+    document.getElementById('atk-val').innerText = state.player.atk;
+    document.getElementById('def-val').innerText = state.player.def;
+    document.getElementById('gold-val').innerText = state.player.gold;
+    document.getElementById('key-val').innerText = state.player.keys;
+
+    if(state.player.weapon) document.getElementById('weapon-name').innerText = state.player.weapon.name + ` (+${state.player.weapon.val} atk)`;
+    if(state.player.armor) document.getElementById('armor-name').innerText = state.player.armor.name + ` (+${state.player.armor.val} def)`;
+}
+
+function renderCombatUI() {
+    if(!state.combat.enemy) return;
+    
+    const enemy = state.combat.enemy;
+    document.getElementById('enemy-name').innerText = enemy.name;
+    document.getElementById('enemy-sprite').innerText = enemy.sprite;
+    document.getElementById('enemy-hp-val').innerText = enemy.hp;
+    
+    const hpPercent = (enemy.hp / enemy.maxHp) * 100;
+    document.getElementById('enemy-hp-bar').style.width = `${Math.max(0, hpPercent)}%`;
+
+    renderUI(); // 刷新玩家状态
+}
+
+/* --- 弹窗逻辑 --- */
+function showModal(title, html, isGameOver, btnText="确定") {
+    const overlay = document.getElementById('modal-overlay');
+    document.getElementById('modal-title').innerText = title;
+    document.getElementById('modal-body').innerHTML = html;
+    document.getElementById('modal-btn').innerText = btnText;
+    document.getElementById('modal-btn').onclick = isGameOver ? () => location.reload() : closeModal;
+    
+    overlay.style.display = 'flex';
+}
+
+function closeModal() {
+    const overlay = document.getElementById('modal-overlay');
+    overlay.style.display = 'none';
+
+    // 如果有待装备物品
+    if (state.current === GAME_STATE.LOOT && state.pendingItem) {
+        const item = state.pendingItem;
+        if (item.type === 'weapon') {
+            // 卸下旧的（如果有逻辑需要，这里简化直接覆盖）
+            state.player.atk = state.player.atk - (state.player.weapon ? state.player.weapon.val : 0) + item.val;
+            state.player.weapon = item;
+            log(`装备了 ${item.name}！攻击力提升。`);
+        } else {
+            state.player.def = state.player.def - (state.player.armor ? state.player.armor.val : 0) + item.val;
+            state.player.armor = item;
+            log(`装备了 ${item.name}！防御力提升。`);
+        }
+        state.pendingItem = null;
+    }
+
+    // 返回探索模式
+    if (state.current === GAME_STATE.LOOT) {
+        state.current = GAME_STATE.EXPLORE;
+        document.getElementById('combat-view').style.display = 'none';
+        document.getElementById('dungeon-grid').classList.remove('hidden');
+        renderUI();
+        renderDungeon();
+    }
+}
+
+// 启动游戏
+window.onload = init;
+
+</script>
 </body>
 </html>
